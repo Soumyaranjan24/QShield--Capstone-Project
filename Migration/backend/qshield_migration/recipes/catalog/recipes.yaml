@@ -1,0 +1,620 @@
+version: "1.0.0"
+recipes:
+  - recipe_id: PY-PASSWORD-MD5-001
+    version: "1.0.0"
+    title: "Python Weak Password Hash (MD5/SHA-1) to Argon2id"
+    language: python
+    library: hashlib
+    supported_library_versions: "*"
+    original_api: "hashlib.md5 / hashlib.sha1"
+    original_algorithm: "MD5 / SHA-1"
+    operation: password_hashing
+    required_context:
+      - "Enclosing function or variable indicates password hashing or verification"
+    replacement_api: "argon2.PasswordHasher"
+    replacement_algorithm: "Argon2id"
+    transformation_logic: >
+      Replaces unsalted MD5/SHA-1 password hashing with Argon2id via argon2.PasswordHasher(),
+      preserving verification semantics and supporting legacy MD5/SHA-1 verification with
+      transparent upgrade-on-login compatibility.
+    dependency_modifications:
+      - manager: pip
+        package_name: argon2-cffi
+        version_constraint: ">=23.1.0"
+        action: add
+        manifest_file: requirements.txt
+    configuration_modifications:
+      - "Ensure argon2-cffi is installed in Python runtime environment"
+    validation_requirements:
+      - "Correct password verifies against new Argon2id hash"
+      - "Incorrect password is rejected"
+      - "Legacy MD5/SHA-1 hash verification path remains compatible during transition"
+    compatibility_constraints:
+      - "Requires argon2-cffi>=23.1.0"
+    rollback_strategy: "Restore original source file and requirements.txt from rollback snapshot."
+    known_limitations:
+      - "Legacy MD5/SHA-1 hashes in existing databases require rehash-on-login on next successful authentication."
+    test_cases:
+      - name: test_py_password_md5_transform
+        description: "Transforms MD5 password hashing & verification to Argon2id"
+        kind: transformation
+      - name: test_py_password_md5_functional
+        description: "Verifies Argon2id hash creation, validation, rejection, and legacy MD5 transition"
+        kind: functional
+    status: READY
+    auto_applicable: true
+    category: weak_password_storage
+
+  - recipe_id: PY-HASH-SHA256-001
+    version: "1.0.0"
+    title: "Python Weak General Hash (MD5/SHA-1) to SHA-256"
+    language: python
+    library: hashlib
+    supported_library_versions: "*"
+    original_api: "hashlib.md5 / hashlib.sha1"
+    original_algorithm: "MD5 / SHA-1"
+    operation: general_hashing
+    required_context:
+      - "Integrity or general cryptographic hashing context (non-password, non-checksum)"
+    replacement_api: "hashlib.sha256"
+    replacement_algorithm: "SHA-256"
+    transformation_logic: >
+      Replaces hashlib.md5/sha1/hashlib.new('md5'|'sha1') AST calls with hashlib.sha256,
+      resolving import aliases accurately.
+    dependency_modifications: []
+    configuration_modifications: []
+    validation_requirements:
+      - "Python AST compiles cleanly"
+      - "Produces 64-char SHA-256 hex digest"
+    compatibility_constraints:
+      - "Downstream verifiers expecting 32/40-char digests must be migrated concurrently."
+    rollback_strategy: "Restore original Python file from rollback snapshot."
+    known_limitations:
+      - "External systems comparing persisted MD5 digests must accept SHA-256."
+    test_cases:
+      - name: test_py_general_hash_transform
+        description: "Replaces general hashing MD5/SHA-1 with SHA-256 without touching checksums"
+        kind: transformation
+    status: READY
+    auto_applicable: true
+    category: weak_hashing
+
+  - recipe_id: PY-CIPHER-AESGCM-001
+    version: "1.0.0"
+    title: "Python Weak Cipher / ECB Mode to AES-256-GCM"
+    language: python
+    library: PyCryptodome
+    supported_library_versions: "*"
+    original_api: "Crypto.Cipher.DES.new / DES3.new / AES.new(..., MODE_ECB)"
+    original_algorithm: "DES / 3DES / AES-ECB"
+    operation: data_encryption
+    required_context:
+      - "Symmetric encryption or decryption using DES, 3DES, or ECB mode"
+    replacement_api: "Crypto.Cipher.AES.new(..., AES.MODE_GCM)"
+    replacement_algorithm: "AES-GCM"
+    transformation_logic: >
+      Migrates DES/3DES/AES-ECB encryption and decryption calls to AES-GCM with a fresh
+      12-byte random nonce per encryption, 16-byte authentication tag verification, and
+      versioned envelope serialization (b'QSH1' + nonce + tag + ciphertext) plus legacy fallback.
+    dependency_modifications:
+      - manager: pip
+        package_name: pycryptodome
+        version_constraint: ">=3.20.0"
+        action: ensure
+        manifest_file: requirements.txt
+    configuration_modifications: []
+    validation_requirements:
+      - "Unique 12-byte nonce generated per encryption"
+      - "Authentication tag verified on decryption"
+      - "Tampered ciphertext rejected"
+    compatibility_constraints:
+      - "Requires 16/24/32-byte AES key (derives SHA-256 key material only via explicit helper if legacy 8-byte DES key buffer passed; flags key management)"
+    rollback_strategy: "Restore original encryption module from rollback snapshot."
+    known_limitations:
+      - "Legacy ciphertexts encrypted without QSH1 header are decrypted via legacy fallback or require batch re-encryption."
+    test_cases:
+      - name: test_py_cipher_aesgcm_roundtrip
+        description: "Encrypts with AES-GCM, verifies unique nonces and tag tamper rejection"
+        kind: functional
+    status: READY
+    auto_applicable: true
+    category: weak_encryption
+
+  - recipe_id: PY-RANDOM-SECRETS-001
+    version: "1.0.0"
+    title: "Python Security-Sensitive PRNG (random) to secrets"
+    language: python
+    library: random
+    supported_library_versions: "*"
+    original_api: "random.randint / random.choice / random.getrandbits / random.randbytes"
+    original_algorithm: "Mersenne Twister PRNG"
+    operation: random_generation
+    required_context:
+      - "Security-sensitive context (token, key, salt, OTP, nonce, session, secret)"
+    replacement_api: "secrets"
+    replacement_algorithm: "CSPRNG (os.urandom via secrets)"
+    transformation_logic: >
+      Replaces security-sensitive calls to random module with cryptographically secure
+      secrets equivalents (secrets.randbelow, secrets.choice, secrets.token_bytes, secrets.randbits)
+      while leaving simulation/non-security random calls untouched.
+    dependency_modifications: []
+    configuration_modifications: []
+    validation_requirements:
+      - "Non-security random calls remain unchanged"
+      - "Security random calls use secrets module"
+    compatibility_constraints:
+      - "Python >= 3.6 stdlib secrets"
+    rollback_strategy: "Restore original source file from rollback snapshot."
+    known_limitations: []
+    test_cases:
+      - name: test_py_random_to_secrets
+        description: "Migrates token generator while preserving simulation random usage"
+        kind: transformation
+    status: READY
+    auto_applicable: true
+    category: weak_random
+
+  - recipe_id: JAVA-PASSWORD-PBKDF2-001
+    version: "1.0.0"
+    title: "Java Weak Password Hash (MD5/SHA-1) to PBKDF2WithHmacSHA256"
+    language: java
+    library: javax.crypto.SecretKeyFactory
+    supported_library_versions: "*"
+    original_api: "MessageDigest.getInstance(\"MD5\" | \"SHA-1\")"
+    original_algorithm: "MD5 / SHA-1"
+    operation: password_hashing
+    required_context:
+      - "Method or variable context indicates password hashing or verification"
+    replacement_api: "SecretKeyFactory.getInstance(\"PBKDF2WithHmacSHA256\")"
+    replacement_algorithm: "PBKDF2WithHmacSHA256"
+    transformation_logic: >
+      Replaces unsalted MD5/SHA-1 password hashing with salted PBKDF2WithHmacSHA256
+      (16-byte SecureRandom salt, 210,000 iterations, 256-bit key) using standard JCA APIs,
+      emitting versioned $qshield$pbkdf2$ hashes and legacy verification support.
+    dependency_modifications: []
+    configuration_modifications: []
+    validation_requirements:
+      - "Compiles with javac"
+      - "Verifies correct password and rejects incorrect password"
+    compatibility_constraints:
+      - "Java 8+ standard JCA"
+    rollback_strategy: "Restore original Java source file from rollback snapshot."
+    known_limitations: []
+    test_cases:
+      - name: test_java_password_pbkdf2
+        description: "Compiles and executes migrated Java password service"
+        kind: functional
+    status: READY
+    auto_applicable: true
+    category: weak_password_storage
+
+  - recipe_id: JAVA-HASH-SHA256-001
+    version: "1.0.0"
+    title: "Java Weak General Hash (MD5/SHA-1) to SHA-256"
+    language: java
+    library: java.security.MessageDigest
+    supported_library_versions: "*"
+    original_api: "MessageDigest.getInstance(\"MD5\" | \"SHA-1\")"
+    original_algorithm: "MD5 / SHA-1"
+    operation: general_hashing
+    required_context:
+      - "Non-password integrity hashing context"
+    replacement_api: "MessageDigest.getInstance(\"SHA-256\")"
+    replacement_algorithm: "SHA-256"
+    transformation_logic: >
+      Updates MessageDigest.getInstance("MD5"|"SHA-1") AST literal argument to "SHA-256".
+    dependency_modifications: []
+    configuration_modifications: []
+    validation_requirements:
+      - "Compiles cleanly with javac"
+    compatibility_constraints: []
+    rollback_strategy: "Restore original Java file from rollback snapshot."
+    known_limitations: []
+    test_cases:
+      - name: test_java_general_hash
+        description: "Replaces MessageDigest MD5/SHA-1 with SHA-256"
+        kind: transformation
+    status: READY
+    auto_applicable: true
+    category: weak_hashing
+
+  - recipe_id: JAVA-CIPHER-AESGCM-001
+    version: "1.0.0"
+    title: "Java Weak Cipher / ECB Mode to AES/GCM/NoPadding"
+    language: java
+    library: javax.crypto.Cipher
+    supported_library_versions: "*"
+    original_api: "Cipher.getInstance(\"DES...\" | \"DESede...\" | \"AES/ECB/...\")"
+    original_algorithm: "DES / 3DES / AES-ECB"
+    operation: data_encryption
+    required_context:
+      - "JCA Cipher encryption or decryption using DES, 3DES, or ECB mode"
+    replacement_api: "Cipher.getInstance(\"AES/GCM/NoPadding\")"
+    replacement_algorithm: "AES-GCM"
+    transformation_logic: >
+      Replaces insecure DES/3DES/AES-ECB Cipher usage with AES/GCM/NoPadding using
+      a fresh 12-byte SecureRandom IV, 128-bit GCMParameterSpec authentication tag,
+      and versioned ciphertext framing with legacy fallback for decryption.
+    dependency_modifications: []
+    configuration_modifications: []
+    validation_requirements:
+      - "Compiles cleanly with javac"
+      - "GCMParameterSpec uses 128-bit tag and fresh 12-byte IV"
+    compatibility_constraints:
+      - "Requires AES-compatible 128/256-bit SecretKey"
+    rollback_strategy: "Restore original Java file from rollback snapshot."
+    known_limitations:
+      - "Existing DES/ECB ciphertexts require legacy decryption or data re-encryption."
+    test_cases:
+      - name: test_java_cipher_aesgcm
+        description: "Compiles and verifies AES/GCM/NoPadding roundtrip and tamper rejection"
+        kind: functional
+    status: READY
+    auto_applicable: true
+    category: weak_encryption
+
+  - recipe_id: JAVA-RANDOM-SECURE-001
+    version: "1.0.0"
+    title: "Java Security-Sensitive java.util.Random to SecureRandom"
+    language: java
+    library: java.util.Random
+    supported_library_versions: "*"
+    original_api: "new java.util.Random()"
+    original_algorithm: "LCG PRNG (java.util.Random)"
+    operation: random_generation
+    required_context:
+      - "Security-sensitive random generation (token, key, nonce, salt, OTP)"
+    replacement_api: "new java.security.SecureRandom()"
+    replacement_algorithm: "CSPRNG (SecureRandom)"
+    transformation_logic: >
+      Replaces java.util.Random instantiation and type references in security-sensitive methods
+      with java.security.SecureRandom and updates imports safely.
+    dependency_modifications: []
+    configuration_modifications: []
+    validation_requirements:
+      - "Compiles cleanly with javac"
+    compatibility_constraints: []
+    rollback_strategy: "Restore original Java file from rollback snapshot."
+    known_limitations: []
+    test_cases:
+      - name: test_java_random_securerandom
+        description: "Migrates Random to SecureRandom for security token generation"
+        kind: transformation
+    status: READY
+    auto_applicable: true
+    category: weak_random
+
+  - recipe_id: JAVA-SIGN-SHA256-001
+    version: "1.0.0"
+    title: "Java Weak Signature (MD5withRSA/SHA1withRSA) to SHA256withRSA"
+    language: java
+    library: java.security.Signature
+    supported_library_versions: "*"
+    original_api: "Signature.getInstance(\"SHA1withRSA\" | \"MD5withRSA\")"
+    original_algorithm: "SHA1withRSA / MD5withRSA"
+    operation: digital_signature
+    required_context:
+      - "Digital signature creation or verification"
+    replacement_api: "Signature.getInstance(\"SHA256withRSA\")"
+    replacement_algorithm: "SHA256withRSA"
+    transformation_logic: >
+      Replaces weak MD5withRSA / SHA1withRSA Signature algorithm string with SHA256withRSA.
+    dependency_modifications: []
+    configuration_modifications: []
+    validation_requirements:
+      - "Compiles cleanly with javac"
+    compatibility_constraints: []
+    rollback_strategy: "Restore original Java file from rollback snapshot."
+    known_limitations: []
+    test_cases:
+      - name: test_java_signature_sha256
+        description: "Upgrades SHA1withRSA to SHA256withRSA"
+        kind: transformation
+    status: READY
+    auto_applicable: true
+    category: weak_hashing
+
+  - recipe_id: C-PASSWORD-PBKDF2-001
+    version: "1.0.0"
+    title: "C Weak Password Hash (MD5/SHA-1) to OpenSSL PBKDF2-HMAC-SHA256"
+    language: c
+    library: openssl
+    supported_library_versions: ">=1.1.0"
+    original_api: "MD5 / SHA1 / EVP_md5 / EVP_sha1"
+    original_algorithm: "MD5 / SHA-1"
+    operation: password_hashing
+    required_context:
+      - "Password hashing or verification context in C source"
+    replacement_api: "PKCS5_PBKDF2_HMAC(..., EVP_sha256(), ...)"
+    replacement_algorithm: "PBKDF2-HMAC-SHA256"
+    transformation_logic: >
+      Introduces a self-contained C helper using RAND_bytes (16-byte salt) and
+      PKCS5_PBKDF2_HMAC with EVP_sha256() and CRYPTO_memcmp verification, replacing
+      unsalted MD5/SHA-1 password hashing while preserving memory ownership.
+    dependency_modifications:
+      - manager: cmake
+        package_name: OpenSSL
+        version_constraint: ""
+        action: ensure
+        manifest_file: CMakeLists.txt
+    configuration_modifications:
+      - "Include <openssl/evp.h>, <openssl/rand.h>, <openssl/crypto.h>"
+    validation_requirements:
+      - "Tree-sitter C AST parses without syntax errors"
+      - "Compiles when OpenSSL headers are available"
+    compatibility_constraints:
+      - "Requires OpenSSL libcrypto"
+    rollback_strategy: "Restore original C source and CMakeLists.txt from snapshot."
+    known_limitations: []
+    test_cases:
+      - name: test_c_password_pbkdf2
+        description: "Transforms C MD5 password hash helper to PBKDF2-HMAC-SHA256"
+        kind: transformation
+    status: READY
+    auto_applicable: true
+    category: weak_password_storage
+
+  - recipe_id: C-HASH-EVP-SHA256-001
+    version: "1.0.0"
+    title: "C Weak Hash (MD5/SHA-1/EVP_md5/EVP_sha1) to EVP_sha256"
+    language: c
+    library: openssl
+    supported_library_versions: ">=1.1.0"
+    original_api: "MD5 / SHA1 / EVP_md5() / EVP_sha1()"
+    original_algorithm: "MD5 / SHA-1"
+    operation: general_hashing
+    required_context:
+      - "General cryptographic hashing context in C"
+    replacement_api: "EVP_sha256()"
+    replacement_algorithm: "SHA-256"
+    transformation_logic: >
+      Replaces EVP_md5()/EVP_sha1() calls with EVP_sha256(), or replaces one-shot
+      MD5()/SHA1() calls with a clean EVP_Digest(..., EVP_sha256(), NULL) wrapper.
+    dependency_modifications:
+      - manager: cmake
+        package_name: OpenSSL
+        version_constraint: ""
+        action: ensure
+        manifest_file: CMakeLists.txt
+    configuration_modifications:
+      - "Ensure <openssl/evp.h> is included"
+    validation_requirements:
+      - "Tree-sitter C AST parses without syntax errors"
+    compatibility_constraints:
+      - "Callers expecting 32-byte SHA-256 digest buffer must provide >= 32 bytes"
+    rollback_strategy: "Restore original C source from rollback snapshot."
+    known_limitations: []
+    test_cases:
+      - name: test_c_hash_evp_sha256
+        description: "Upgrades C EVP_md5/MD5 general hashing to EVP_sha256"
+        kind: transformation
+    status: READY
+    auto_applicable: true
+    category: weak_hashing
+
+  - recipe_id: C-CIPHER-AESGCM-001
+    version: "1.0.0"
+    title: "C Weak Cipher / ECB Mode to OpenSSL EVP_aes_256_gcm"
+    language: c
+    library: openssl
+    supported_library_versions: ">=1.1.0"
+    original_api: "EVP_des_* / EVP_aes_*_ecb"
+    original_algorithm: "DES / 3DES / AES-ECB"
+    operation: data_encryption
+    required_context:
+      - "OpenSSL EVP cipher context using DES, 3DES, or ECB mode"
+    replacement_api: "EVP_aes_256_gcm()"
+    replacement_algorithm: "AES-256-GCM"
+    transformation_logic: >
+      Replaces EVP_des_ecb()/EVP_des_cbc()/EVP_des_ede3_cbc()/EVP_aes_*_ecb() with
+      EVP_aes_256_gcm() and injects authenticated GCM helper routines with 12-byte
+      RAND_bytes IV generation, 16-byte tag handling, and deterministic cleanup.
+    dependency_modifications:
+      - manager: cmake
+        package_name: OpenSSL
+        version_constraint: ""
+        action: ensure
+        manifest_file: CMakeLists.txt
+    configuration_modifications:
+      - "Ensure <openssl/evp.h> and <openssl/rand.h> are included"
+    validation_requirements:
+      - "Tree-sitter C AST parses cleanly"
+      - "EVP_CIPHER_CTX_free cleanup preserved"
+    compatibility_constraints:
+      - "Requires 32-byte AES-256 key and versioned GCM IV+tag handling"
+    rollback_strategy: "Restore original C source from rollback snapshot."
+    known_limitations: []
+    test_cases:
+      - name: test_c_cipher_aesgcm
+        description: "Transforms C EVP_aes_128_ecb / EVP_des_cbc to EVP_aes_256_gcm"
+        kind: transformation
+    status: READY
+    auto_applicable: true
+    category: weak_encryption
+
+  - recipe_id: C-RANDOM-OPENSSL-001
+    version: "1.0.0"
+    title: "C Security-Sensitive rand() to OpenSSL RAND_bytes"
+    language: c
+    library: libc-stdlib
+    supported_library_versions: "*"
+    original_api: "rand()"
+    original_algorithm: "libc rand()"
+    operation: random_generation
+    required_context:
+      - "Security-sensitive random generation in C"
+    replacement_api: "RAND_bytes()"
+    replacement_algorithm: "CSPRNG (OpenSSL RAND_bytes)"
+    transformation_logic: >
+      Replaces security-sensitive rand() usage in C with an explicit RAND_bytes()-backed
+      helper that checks return status and adds <openssl/rand.h>.
+    dependency_modifications:
+      - manager: cmake
+        package_name: OpenSSL
+        version_constraint: ""
+        action: ensure
+        manifest_file: CMakeLists.txt
+    configuration_modifications:
+      - "Include <openssl/rand.h>"
+    validation_requirements:
+      - "Non-security rand() calls untouched"
+      - "Error return from RAND_bytes checked"
+    compatibility_constraints: []
+    rollback_strategy: "Restore original C file from rollback snapshot."
+    known_limitations: []
+    test_cases:
+      - name: test_c_random_openssl
+        description: "Replaces rand() in token helper with RAND_bytes"
+        kind: transformation
+    status: READY
+    auto_applicable: true
+    category: weak_random
+
+  - recipe_id: CPP-PASSWORD-PBKDF2-001
+    version: "1.0.0"
+    title: "C++ Weak Password Hash (MD5/SHA-1) to PBKDF2-HMAC-SHA256"
+    language: cpp
+    library: openssl
+    supported_library_versions: ">=1.1.0"
+    original_api: "MD5 / SHA1 / EVP_md5 / EVP_sha1"
+    original_algorithm: "MD5 / SHA-1"
+    operation: password_hashing
+    required_context:
+      - "Password hashing or verification context in C++"
+    replacement_api: "PKCS5_PBKDF2_HMAC(..., EVP_sha256(), ...)"
+    replacement_algorithm: "PBKDF2-HMAC-SHA256"
+    transformation_logic: >
+      Transforms C++ MD5/SHA-1 password hashing calls to a RAII-safe PBKDF2-HMAC-SHA256
+      helper using RAND_bytes 16-byte salt and CRYPTO_memcmp constant-time verification.
+    dependency_modifications:
+      - manager: cmake
+        package_name: OpenSSL
+        version_constraint: ""
+        action: ensure
+        manifest_file: CMakeLists.txt
+    configuration_modifications:
+      - "Include <openssl/evp.h>, <openssl/rand.h>, <openssl/crypto.h>"
+    validation_requirements:
+      - "Tree-sitter C++ AST parses cleanly"
+    compatibility_constraints: []
+    rollback_strategy: "Restore original C++ file from rollback snapshot."
+    known_limitations: []
+    test_cases:
+      - name: test_cpp_password_pbkdf2
+        description: "Migrates C++ MD5 password hashing to PBKDF2-HMAC-SHA256"
+        kind: transformation
+    status: READY
+    auto_applicable: true
+    category: weak_password_storage
+
+  - recipe_id: CPP-HASH-EVP-SHA256-001
+    version: "1.0.0"
+    title: "C++ Weak General Hash (MD5/SHA-1) to RAII EVP_sha256"
+    language: cpp
+    library: openssl
+    supported_library_versions: ">=1.1.0"
+    original_api: "MD5 / SHA1 / EVP_md5() / EVP_sha1()"
+    original_algorithm: "MD5 / SHA-1"
+    operation: general_hashing
+    required_context:
+      - "General cryptographic hashing context in C++"
+    replacement_api: "EVP_sha256()"
+    replacement_algorithm: "SHA-256"
+    transformation_logic: >
+      Replaces EVP_md5()/EVP_sha1() with EVP_sha256() or replaces one-shot MD5()/SHA1()
+      calls with RAII EVP_MD_CTX SHA-256 hashing.
+    dependency_modifications:
+      - manager: cmake
+        package_name: OpenSSL
+        version_constraint: ""
+        action: ensure
+        manifest_file: CMakeLists.txt
+    configuration_modifications:
+      - "Include <openssl/evp.h> and <memory>"
+    validation_requirements:
+      - "Tree-sitter C++ AST parses cleanly"
+    compatibility_constraints: []
+    rollback_strategy: "Restore original C++ file from rollback snapshot."
+    known_limitations: []
+    test_cases:
+      - name: test_cpp_hash_sha256
+        description: "Upgrades C++ EVP_sha1/MD5 hashing to EVP_sha256"
+        kind: transformation
+    status: READY
+    auto_applicable: true
+    category: weak_hashing
+
+  - recipe_id: CPP-CIPHER-AESGCM-001
+    version: "1.0.0"
+    title: "C++ Weak Cipher / ECB Mode to RAII EVP_aes_256_gcm"
+    language: cpp
+    library: openssl
+    supported_library_versions: ">=1.1.0"
+    original_api: "EVP_des_* / EVP_aes_*_ecb"
+    original_algorithm: "DES / 3DES / AES-ECB"
+    operation: data_encryption
+    required_context:
+      - "OpenSSL cipher using DES, 3DES, or ECB mode in C++"
+    replacement_api: "EVP_aes_256_gcm()"
+    replacement_algorithm: "AES-256-GCM"
+    transformation_logic: >
+      Upgrades weak DES/3DES/ECB cipher selectors to EVP_aes_256_gcm() and emits
+      RAII std::unique_ptr<EVP_CIPHER_CTX, ...> GCM helper routines with 12-byte
+      RAND_bytes IV and 16-byte authentication tag handling.
+    dependency_modifications:
+      - manager: cmake
+        package_name: OpenSSL
+        version_constraint: ""
+        action: ensure
+        manifest_file: CMakeLists.txt
+    configuration_modifications:
+      - "Include <openssl/evp.h>, <openssl/rand.h>, <memory>"
+    validation_requirements:
+      - "Tree-sitter C++ AST parses cleanly"
+    compatibility_constraints: []
+    rollback_strategy: "Restore original C++ file from rollback snapshot."
+    known_limitations: []
+    test_cases:
+      - name: test_cpp_cipher_aesgcm
+        description: "Migrates C++ EVP_des_ede3_cbc / EVP_aes_128_ecb to EVP_aes_256_gcm"
+        kind: transformation
+    status: READY
+    auto_applicable: true
+    category: weak_encryption
+
+  - recipe_id: CPP-RANDOM-OPENSSL-001
+    version: "1.0.0"
+    title: "C++ Security-Sensitive rand() to OpenSSL RAND_bytes"
+    language: cpp
+    library: libc-stdlib
+    supported_library_versions: "*"
+    original_api: "rand()"
+    original_algorithm: "libc rand()"
+    operation: random_generation
+    required_context:
+      - "Security-sensitive random generation in C++"
+    replacement_api: "RAND_bytes()"
+    replacement_algorithm: "CSPRNG (OpenSSL RAND_bytes)"
+    transformation_logic: >
+      Replaces security-sensitive rand() calls in C++ with an exception-safe
+      RAND_bytes() wrapper and adds <openssl/rand.h> / <stdexcept>.
+    dependency_modifications:
+      - manager: cmake
+        package_name: OpenSSL
+        version_constraint: ""
+        action: ensure
+        manifest_file: CMakeLists.txt
+    configuration_modifications:
+      - "Include <openssl/rand.h>"
+    validation_requirements:
+      - "Tree-sitter C++ AST parses cleanly"
+    compatibility_constraints: []
+    rollback_strategy: "Restore original C++ file from rollback snapshot."
+    known_limitations: []
+    test_cases:
+      - name: test_cpp_random_openssl
+        description: "Replaces rand() in C++ token generator with RAND_bytes"
+        kind: transformation
+    status: READY
+    auto_applicable: true
+    category: weak_random
